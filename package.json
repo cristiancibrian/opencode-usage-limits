@@ -1,0 +1,42 @@
+{
+  "name": "opencode-usage-limits",
+  "version": "0.1.0",
+  "description": "OpenCode TUI plugin that shows the OpenCode Go 5-hour, weekly, and monthly usage limits in the sidebar.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./tui": "./tui.tsx"
+  },
+  "files": [
+    "index.ts",
+    "tui.tsx",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-tui",
+    "usage",
+    "limits",
+    "opencode-go"
+  ],
+  "author": "Cristian Cibrian",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cristiancibrian/opencode-usage-limits.git"
+  },
+  "homepage": "https://github.com/cristiancibrian/opencode-usage-limits#readme",
+  "bugs": {
+    "url": "https://github.com/cristiancibrian/opencode-usage-limits/issues"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.2.6"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.1",
+    "@opentui/solid": ">=0.8.1",
+    "solid-js": ">=1.9.0"
+  }
+}
