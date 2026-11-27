@@ -15,7 +15,7 @@
 
 import "@opentui/solid"
 import { Plugin } from "@opencode/plugin/tui"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 
 /** Cadencia normal de consulta. */
 const INTERVALO_MS = 60_000
@@ -24,7 +24,9 @@ const REFRESCO_EVENTO_MS = 10_000
 /** Si el último dato es más reciente que esto, no se vuelve a pedir. */
 const VIGENCIA_MS = 30_000
 /** Segmentos de la barra. */
-const ANCHO_BARRA = 10
+const ANCHO_BARRA = 14
+/** Recalcular los textos de reinicio sin consultar de nuevo la API. */
+const TICK_MS = 30_000
 
 type Medidor = {
   /** Porcentaje usado, de 0 a 100. */
@@ -70,52 +72,47 @@ function porcentaje(valor: unknown): number {
   return Math.max(0, Math.min(100, Math.round(numero)))
 }
 
-/** "1h53m", "4h", "12d20h". */
-function falta(momento: number): string {
-  const diferencia = momento - Date.now()
-  if (!Number.isFinite(diferencia) || diferencia <= 0) return "ahora"
+/** Texto de reinicio, con el mismo formato que OpenAI y Claude. */
+function etiquetaReinicio(momento: number, ahora: number): string {
+  if (!Number.isFinite(momento) || momento <= 0) return "Reinicio no informado"
+  const diferencia = momento - ahora
+  if (diferencia <= 0) return "Reinicio pendiente de confirmar"
 
   const minutos = Math.ceil(diferencia / 60_000)
-  if (minutos < 60) return `${minutos}m`
+  if (minutos < 60) return `Reinicio en ${minutos} min`
 
   const horas = Math.floor(minutos / 60)
-  const restoMinutos = minutos % 60
-  if (horas < 24) return restoMinutos ? `${horas}h${restoMinutos}m` : `${horas}h`
+  if (horas < 24) return `Reinicio en ${horas} h ${minutos % 60} min`
 
-  const dias = Math.floor(horas / 24)
-  const restoHoras = horas % 24
-  return restoHoras ? `${dias}d${restoHoras}h` : `${dias}d`
+  return `Reinicio en ${Math.floor(horas / 24)} d ${horas % 24} h`
 }
 
-/** "hace 5 min", "hace 3 h", "hace 2 d". */
-function hace(momento: number): string {
-  const minutos = Math.max(0, Math.round((Date.now() - momento) / 60_000))
-  if (minutos < 1) return "hace unos segundos"
-  if (minutos < 60) return `hace ${minutos} min`
-  const horas = Math.round(minutos / 60)
-  if (horas < 24) return `hace ${horas} h`
-  const dias = Math.round(horas / 24)
-  return `hace ${dias} d`
+function actualizado(momento: number, ahora: number): string {
+  const fecha = new Date(momento)
+  const hora = fecha.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })
+  if (fecha.toDateString() === new Date(ahora).toDateString()) return `Actualizado ${hora}`
+  return `Actualizado ${fecha.toLocaleDateString("es-MX", { day: "numeric", month: "short" })} ${hora}`
+}
+
+function disponible(medidor: Medidor): number {
+  return 100 - porcentaje(medidor.percent)
 }
 
 /** Color semántico del tema activo según el consumo. */
 function colorMedidor(contexto: any, medidor: Medidor) {
   const tema = contexto.theme
   const feedback = tema?.text?.feedback ?? {}
-  const valor = porcentaje(medidor.percent)
+  const restante = disponible(medidor)
 
-  if (medidor.limited || valor >= 90) return feedback.error?.base ?? tema.text.base
-  if (valor >= 70) return feedback.warning?.base ?? tema.text.base
+  if (medidor.limited || restante <= 15) return feedback.error?.base ?? tema.text.base
+  if (restante <= 40) return feedback.warning?.base ?? tema.text.base
   return feedback.success?.base ?? tema.text.base
 }
 
-/** Parte llena y vacía de la barra. */
-function barra(valor: number) {
-  const llenos = Math.round((porcentaje(valor) / 100) * ANCHO_BARRA)
-  return {
-    llenos: "▰".repeat(llenos),
-    vacios: "▱".repeat(ANCHO_BARRA - llenos),
-  }
+/** Barra de cuota disponible, igual que OpenAI y Claude. */
+function barra(restante: number): string {
+  const llenos = Math.round((porcentaje(restante) / 100) * ANCHO_BARRA)
+  return "█".repeat(llenos) + "░".repeat(ANCHO_BARRA - llenos)
 }
 
 function Panel(props: any) {
@@ -131,18 +128,9 @@ function Panel(props: any) {
     ]
   })
 
-  const actualizado = createMemo(() => {
-    if (props.estado.failed) {
-      return props.estado.fetchedAt
-        ? `Sin conexión · ${hace(props.estado.fetchedAt)}`
-        : "No se pudo consultar Console"
-    }
-    return props.estado.fetchedAt ? `Actualizado ${hace(props.estado.fetchedAt)}` : "Consultando…"
-  })
-
   return (
     <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingTop={1} flexShrink={0}>
-      <text fg={tema.text.muted}>Límites de uso</text>
+      <text fg={tema.text.base}><b>OpenCode Go · Suscripción</b></text>
 
       <Show
         when={filas().length > 0}
@@ -162,39 +150,34 @@ function Panel(props: any) {
         <For each={filas()}>
           {(fila, indice) => {
             const color = () => colorMedidor(props.contexto, fila.medidor)
-            const segmentos = () => barra(fila.medidor.percent)
             const alPasar = (evento: any) => props.alPasar(fila, evento, indice())
             const alSalir = () => props.alSalir(indice())
 
             return (
-              <box flexDirection="row" flexShrink={0}>
+              <box flexDirection="column" paddingTop={1} flexShrink={0}>
+                <text fg={tema.text.base} onMouseOver={alPasar} onMouseOut={alSalir}>
+                  {`${fila.etiqueta}: ${disponible(fila.medidor)}% disponible`}
+                </text>
+                <text fg={color()} selectable={false} onMouseOver={alPasar} onMouseOut={alSalir}>
+                  {barra(disponible(fila.medidor))}
+                </text>
                 <text fg={tema.text.muted} onMouseOver={alPasar} onMouseOut={alSalir}>
-                  {fila.etiqueta.padEnd(8)}
-                </text>
-                <Show when={segmentos().llenos}>
-                  <text fg={color()} onMouseOver={alPasar} onMouseOut={alSalir}>
-                    {segmentos().llenos}
-                  </text>
-                </Show>
-                <Show when={segmentos().vacios}>
-                  <text fg={tema.text.faint} onMouseOver={alPasar} onMouseOut={alSalir}>
-                    {segmentos().vacios}
-                  </text>
-                </Show>
-                <text fg={color()} onMouseOver={alPasar} onMouseOut={alSalir}>
-                  {` ${String(porcentaje(fila.medidor.percent)).padStart(3)}%`}
-                </text>
-                <text fg={tema.text.faint} onMouseOver={alPasar} onMouseOut={alSalir}>
-                  {` ↻${falta(fila.medidor.resetsAt)}`}
+                  {etiquetaReinicio(fila.medidor.resetsAt, props.ahora())}
                 </text>
               </box>
             )
           }}
         </For>
 
-        <text fg={props.estado.failed ? tema.text.feedback?.warning?.base : tema.text.faint}>
-          {actualizado()}
-        </text>
+        <Show when={filas().some((fila) => fila.medidor.limited)}>
+          <text fg={tema.text.feedback?.error?.base ?? tema.text.base}>Límite alcanzado</text>
+        </Show>
+        <Show when={props.estado.failed}>
+          <text fg={tema.text.feedback?.warning?.base ?? tema.text.base}>Sin conexión · Datos desactualizados</text>
+        </Show>
+        <Show when={props.estado.fetchedAt}>
+          <text fg={tema.text.muted}>{actualizado(props.estado.fetchedAt, props.ahora())}</text>
+        </Show>
       </Show>
     </box>
   )
@@ -205,8 +188,11 @@ function Tooltip(props: any) {
   const actual = props.actual
   const color = colorMedidor(props.contexto, actual.fila.medidor)
 
-  const ancho = 34
-  const alto = 5
+  // 4 líneas de texto + 2 del borde = 6 filas. La altura debe ser exacta:
+  // si el popup queda encima del puntero, OpenTUI dispara mouseout y el
+  // tooltip se oculta y reaparece sin fin.
+  const ancho = 40
+  const alto = 6
   const pantalla = Number((props.contexto.renderer as any)?.width) || 80
   const left = Math.max(0, Math.min(actual.x - 4, pantalla - ancho))
   const top = actual.y >= alto + 1 ? actual.y - alto - 1 : actual.y + 1
@@ -225,14 +211,14 @@ function Tooltip(props: any) {
       paddingRight={1}
       zIndex={1000}
     >
-      <text fg={tema.text.base}>
+      <text fg={tema.text.base} wrapMode="none">
         <b>{actual.fila.titulo}</b>
       </text>
-      <text fg={color}>{`Usado: ${porcentaje(actual.fila.medidor.percent)}%`}</text>
-      <text fg={tema.text.muted}>
+      <text fg={color} wrapMode="none">{`Usado: ${porcentaje(actual.fila.medidor.percent)}%`}</text>
+      <text fg={tema.text.muted} wrapMode="none">
         {`Se reinicia: ${formatoReinicio.format(new Date(actual.fila.medidor.resetsAt))}`}
       </text>
-      <text fg={color}>
+      <text fg={color} wrapMode="none">
         {actual.fila.medidor.limited ? "Límite alcanzado" : "Dentro del límite"}
       </text>
     </box>
@@ -242,6 +228,9 @@ function Tooltip(props: any) {
 export default Plugin.define({
   id: "usage-limits.tui",
   setup(contexto: any) {
+    // Seguir el proveedor seleccionado, no el nombre del modelo ni el último mensaje.
+    const usandoGo = () => contexto.ui.model.current()?.providerID === "opencode-go"
+
     const [estado, actualizarEstado] = contexto.storage.store("usage-limits-v1", {
       initial: {
         go: null as LimitesGo | null,
@@ -257,6 +246,7 @@ export default Plugin.define({
     let salirTimer: ReturnType<typeof setTimeout> | undefined
     let hoverSeq = 0
     let hoverIndice = -1
+    const [ahora, setAhora] = createSignal(Date.now())
 
     const [hover, setHover] = createSignal<
       { fila: Fila; x: number; y: number } | undefined
@@ -264,7 +254,7 @@ export default Plugin.define({
 
     /** Pide los límites al servidor; conserva el último dato si algo falla. */
     const consultar = async (forzar: boolean) => {
-      if (!activo || consultando) return
+      if (!activo || !usandoGo() || consultando) return
       if (
         !forzar &&
         estado.fetchedAt > 0 &&
@@ -287,7 +277,7 @@ export default Plugin.define({
           respuesta && typeof respuesta === "object" && "data" in respuesta
             ? respuesta.data
             : respuesta
-        if (!activo) return
+        if (!activo || !usandoGo()) return
 
         await actualizarEstado((borrador: any) => {
           borrador.go = datos?.go ?? null
@@ -296,7 +286,7 @@ export default Plugin.define({
           borrador.failed = false
         })
       } catch {
-        if (!activo) return
+        if (!activo || !usandoGo()) return
         await actualizarEstado((borrador: any) => {
           borrador.failed = true
         })
@@ -307,7 +297,7 @@ export default Plugin.define({
 
     /** Refresco diferido tras terminar una ejecución. */
     const alTerminarEjecucion = () => {
-      if (!activo) return
+      if (!activo || !usandoGo()) return
       if (temporizadorEvento) clearTimeout(temporizadorEvento)
       temporizadorEvento = setTimeout(() => {
         temporizadorEvento = undefined
@@ -340,20 +330,25 @@ export default Plugin.define({
     const quitarPanel = contexto.ui.slot({
       append: "sidebar.content",
       render: () => (
-        <Panel
-          contexto={contexto}
-          estado={estado}
-          alPasar={alPasar}
-          alSalir={alSalir}
-        />
+        <Show when={usandoGo()}>
+          <Panel
+            contexto={contexto}
+            estado={estado}
+            ahora={ahora}
+            alPasar={alPasar}
+            alSalir={alSalir}
+          />
+        </Show>
       ),
     })
 
     const quitarTooltip = contexto.ui.slot({
       append: "app",
       render: () => (
-        <Show keyed when={hover()}>
-          {(actual) => <Tooltip contexto={contexto} actual={actual} />}
+        <Show when={usandoGo()}>
+          <Show keyed when={hover()}>
+            {(actual) => <Tooltip contexto={contexto} actual={actual} />}
+          </Show>
         </Show>
       ),
     })
@@ -369,6 +364,7 @@ export default Plugin.define({
           group: "Límites",
           palette: true,
           slash: { name: "limites" },
+          enabled: usandoGo,
           run: async () => {
             await consultar(true)
 
@@ -406,12 +402,28 @@ export default Plugin.define({
       ],
     }))
 
-    void consultar(false)
+    createEffect(on(usandoGo, (seleccionado) => {
+      if (seleccionado) {
+        void consultar(false)
+        return
+      }
+      // Evitar tooltips rezagados y refrescos pendientes al cambiar de proveedor.
+      hoverSeq++
+      hoverIndice = -1
+      setHover(undefined)
+      if (salirTimer) clearTimeout(salirTimer)
+      if (temporizadorEvento) {
+        clearTimeout(temporizadorEvento)
+        temporizadorEvento = undefined
+      }
+    }))
     const temporizador = setInterval(() => void consultar(false), INTERVALO_MS)
+    const reloj = setInterval(() => setAhora(Date.now()), TICK_MS)
 
     return () => {
       activo = false
       clearInterval(temporizador)
+      clearInterval(reloj)
       if (temporizadorEvento) clearTimeout(temporizadorEvento)
       if (salirTimer) clearTimeout(salirTimer)
       quitarEvento()

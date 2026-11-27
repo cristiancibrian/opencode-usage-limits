@@ -7,16 +7,26 @@ límites de uso de **OpenCode Go**:
 - **Semanal**.
 - **Mensual**.
 
-Cada medidor muestra una barra, el porcentaje usado y el tiempo restante para
-que se reinicie. El color cambia a ámbar al 70% y a rojo al 90% o cuando el
-límite ya está bloqueado.
+El diseño sigue a los plugins de OpenAI y Claude: título en negritas y cada
+período en un bloque con porcentaje **disponible**, barra sólida de 14 segmentos
+y reinicio debajo. El color cambia a ámbar al quedar 40% o menos y a rojo al
+quedar 15% o menos, o cuando el límite ya está bloqueado.
 
 ```text
-Límites de uso
-5 h      ▱▱▱▱▱▱▱▱▱▱   0% ↻1h47m
-Semanal  ▰▱▱▱▱▱▱▱▱▱   8% ↻3h54m
-Mensual  ▰▰▰▱▱▱▱▱▱▱  26% ↻12d19h
-Actualizado hace unos segundos
+OpenCode Go · Suscripción
+
+5 h: 100% disponible
+██████████████
+Reinicio en 1 h 47 min
+
+Semanal: 92% disponible
+█████████████░
+Reinicio en 3 h 54 min
+
+Mensual: 74% disponible
+██████████░░░░
+Reinicio en 12 d 19 h
+Actualizado 16:30
 ```
 
 ## Instalación
@@ -30,7 +40,7 @@ opencode plugin add github:cristiancibrian/opencode-usage-limits
 También puedes instalar una versión específica:
 
 ```sh
-opencode plugin add github:cristiancibrian/opencode-usage-limits@main
+opencode plugin add github:cristiancibrian/opencode-usage-limits@v0.2.0
 ```
 
 El plugin queda en la configuración global de OpenCode. Para que el sidebar se
@@ -44,18 +54,24 @@ muestre, activa `session.sidebar` en `~/.config/opencode/cli.json`:
 }
 ```
 
-Después de instalarlo, reinicia OpenCode o ejecuta `/reload`.
+Después de instalarlo, ejecuta `/reload` si aún no aparece.
 
 ## Uso
 
-El bloque aparece en `sidebar.content`, junto a otros plugins del sidebar.
+El bloque aparece en `sidebar.content` **solo si el proveedor seleccionado es
+OpenCode Go** (`opencode-go`). Se oculta con OpenAI, OpenCode Zen y cualquier
+otro proveedor, aunque el nombre del modelo sea igual. Los tooltips y el
+comando `/limites` siguen la misma condición. Las consultas automáticas a
+Console se omiten mientras está seleccionado otro proveedor.
 
-- Se actualiza al arrancar.
+- Se actualiza al seleccionar OpenCode Go.
 - Se refresca cada 60 segundos.
 - Se refresca 10 segundos después de terminar una ejecución de sesión.
 - Guarda el último resultado en el storage del plugin para mostrarlo aunque la
   red falle.
 - Al pasar el mouse por un medidor muestra la fecha exacta de reinicio.
+- Los textos de reinicio se recalculan cada 30 segundos, sin consultas extra.
+- Si falla la consulta, conserva la cuota anterior y avisa que está desactualizada.
 
 Comandos:
 
